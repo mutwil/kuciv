@@ -14,17 +14,17 @@ import { esc, el } from "./core/util.js";
 import { icon } from "../../ui/icon.js";
 
 export const ADVISORS = [
-  { id: "knowledge", name: "Science & NNF", role: "Dean of Research", color: "#4a86d6", dark: "#0a1c3a", blurb: "6 KU Faculties, OpenAlex KU (325K works, h=993) & NNF Funding Ladder (4.19B kr. grants).", load: () => import("./views/knowledge.js") },
-  { id: "society", name: "Nobels & Facts", role: "University Chronicler", color: "#d65a5a", dark: "#361214", blurb: "10 KU Nobel Laureates (Bohr to Meldal), 12 KU & CPH records & 68-neighbourhood rankings.", load: () => import("./views/society.js") },
-  { id: "culture", name: "Campuses & Baths", role: "Keeper of Campuses", color: "#c25b9a", dark: "#2e0c22", blurb: "33 KU buildings, NNF centres, Botanical Gardens, Harbour Baths & 2011 Cloudburst history.", load: () => import("./views/culture.js") },
-  { id: "economy", name: "Budget & Grants", role: "University Bursar", color: "#c9a43a", dark: "#3a2c08", blurb: "11.56B kr. KU turnover by research field across all 4 campuses & 18 academic hubs.", load: () => import("./views/economy.js") },
-  { id: "prosperity", name: "Student Housing", role: "Housing Steward", color: "#3f9c82", dark: "#082a22", blurb: "Living space (m²/person), <60 m² student flat belts, flat prices & rode incomes.", load: () => import("./views/prosperity.js") },
-  { id: "people", name: "City & People", role: "Urban Registrar", color: "#c46a4f", dark: "#3a140c", blurb: "Where 773K Copenhagen & Frederiksberg residents live, education & campus cycling reach.", load: () => import("./views/people.js") },
-  { id: "commerce", name: "Metro & Bikes", role: "Master of Mobility", color: "#2fa4b8", dark: "#062630", blurb: "Inter-campus bike & Metro M1–M4 corridors, Nørreport/København H hubs & Harbour Bus.", load: () => import("./views/commerce.js") },
-  { id: "energy", name: "Green Energy", role: "Chief Sustainability", color: "#d98a2b", dark: "#3a1f08", blurb: "Amagerværket woodchip CHP, CopenHill, Middelgrunden wind, seawater cooling & green labs.", load: () => import("./views/energy.js") },
-  { id: "land", name: "Parks & Canopy", role: "Campus Gardener", color: "#6e9a3c", dark: "#18280a", blurb: "10m ESA WorldCover & 2024 tree canopy: Botanical Garden, Fælledparken & Amager Fælled.", load: () => import("./views/land.js") },
-  { id: "military", name: "Forts & History", role: "Citadel Historian", color: "#8796ab", dark: "#141b26", blurb: "Kastellet (1664), Holmen Naval Station (1690), Frederiksberg Slot & Rosenborg Guards.", load: () => import("./views/military.js") },
-  { id: "explorer", name: "Explorer", role: "Cartographer", color: "#9a7bc9", dark: "#1e1236", blurb: "Slice and dice every number: 11 Districts, 18 KU Hubs or all 68 Neighbourhoods.", load: () => import("./views/explorer.js") },
+  { id: "knowledge", name: "Science & NNF", role: "Dean of Research", color: "#4a86d6", dark: "#0a1c3a", blurb: "6 KU Faculties, OpenAlex KU (325K works, h=993) & NNF Funding Ladder (4.19B kr. grants).", load: () => import("./views/knowledge.js?v=6") },
+  { id: "society", name: "Nobels & Facts", role: "University Chronicler", color: "#d65a5a", dark: "#361214", blurb: "10 KU Nobel Laureates (Bohr to Meldal), 12 KU & CPH records & 68-neighbourhood rankings.", load: () => import("./views/society.js?v=6") },
+  { id: "culture", name: "Campuses & Baths", role: "Keeper of Campuses", color: "#c25b9a", dark: "#2e0c22", blurb: "33 KU buildings, NNF centres, Botanical Gardens, Harbour Baths & 2011 Cloudburst history.", load: () => import("./views/culture.js?v=6") },
+  { id: "economy", name: "Budget & Grants", role: "University Bursar", color: "#c9a43a", dark: "#3a2c08", blurb: "11.56B kr. KU turnover by research field across all 4 campuses & 18 academic hubs.", load: () => import("./views/economy.js?v=6") },
+  { id: "prosperity", name: "Student Housing", role: "Housing Steward", color: "#3f9c82", dark: "#082a22", blurb: "Living space (m²/person), <60 m² student flat belts, flat prices & rode incomes.", load: () => import("./views/prosperity.js?v=6") },
+  { id: "people", name: "City & People", role: "Urban Registrar", color: "#c46a4f", dark: "#3a140c", blurb: "Where 773K Copenhagen & Frederiksberg residents live, education & campus cycling reach.", load: () => import("./views/people.js?v=6") },
+  { id: "commerce", name: "Metro & Bikes", role: "Master of Mobility", color: "#2fa4b8", dark: "#062630", blurb: "Inter-campus bike & Metro M1–M4 corridors, Nørreport/København H hubs & Harbour Bus.", load: () => import("./views/commerce.js?v=6") },
+  { id: "energy", name: "Green Energy", role: "Chief Sustainability", color: "#d98a2b", dark: "#3a1f08", blurb: "Amagerværket woodchip CHP, CopenHill, Middelgrunden wind, seawater cooling & green labs.", load: () => import("./views/energy.js?v=6") },
+  { id: "land", name: "Parks & Canopy", role: "Campus Gardener", color: "#6e9a3c", dark: "#18280a", blurb: "10m ESA WorldCover & 2024 tree canopy: Botanical Garden, Fælledparken & Amager Fælled.", load: () => import("./views/land.js?v=6") },
+  { id: "military", name: "Forts & History", role: "Citadel Historian", color: "#8796ab", dark: "#141b26", blurb: "Kastellet (1664), Holmen Naval Station (1690), Frederiksberg Slot & Rosenborg Guards.", load: () => import("./views/military.js?v=6") },
+  { id: "explorer", name: "Explorer", role: "Cartographer", color: "#9a7bc9", dark: "#1e1236", blurb: "Slice and dice every number: 11 Districts, 18 KU Hubs or all 68 Neighbourhoods.", load: () => import("./views/explorer.js?v=6") },
 ];
 const byId = new Map(ADVISORS.map((a) => [a.id, a]));
 const COUNCIL = (() => {

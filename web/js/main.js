@@ -16,7 +16,7 @@ import { initSearch } from "./app/search.js";
 import { createEmitter, createHashState, createModes, createUi, createMapToggles } from "./app/api.js";
 import { drawHighlight, drawOverlays, invalidateHighlight, highlightBounds } from "./render/overlays.js";
 import { resourceFilterSig, layerActive, layerError, Z as LAYER_Z } from "./render/map.js";
-import { installExtensions } from "./ext/index.js";
+import { installExtensions } from "./ext/index.js?v=6";
 import { initShare } from "./app/share.js";
 import { initHelp } from "./app/help.js";
 
