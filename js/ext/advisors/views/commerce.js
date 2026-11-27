@@ -1,41 +1,64 @@
-// Commerce advisor ("Master of Trade"): FAF5 freight routes between zones (trade.json), the busiest ports and airports
-// and the road and rail network (infrastructure.json).
+// Metro & Bikes advisor ("Master of Mobility"):
+// Inter-campus cycling & Metro M1–M4 corridors (trade.json), Movia Electric Harbour Bus piers (991/992),
+// Metro & S-tog campus gateways (Nørreport, København H, Forum, Vibenshus Runddel, Islands Brygge),
+// and Cycle Superhighway + rail network links (infrastructure.json).
 import { esc, fin, el as mk, withAlpha } from "../core/util.js";
 import { int, pct, money, count3, signedPct } from "../core/fmt.js";
-import { barList, shareBar, stackedBars, swatchLegend, sizeLegend } from "../core/charts.js";
+import { barList, shareBar, swatchLegend, sizeLegend } from "../core/charts.js";
 import { createTable } from "../core/table.js";
-import { section, tiles, segmented, sourcesHtml } from "../core/view.js";
+import { section, tiles, segmented, mapPicker, sourcesHtml } from "../core/view.js";
 import { frameBox, focusPoint } from "../core/frame.js";
 
-// Route colours by FAF mode (original palette: ochre road, iron rail, blue water, lilac air, sea-green mixed,
-// dark copper pipeline drawn dashed).
-const MODE_COLOR = { truck: "#d9a457", rail: "#a3acb8", water: "#4f9ad6", air: "#c9a0e0", multiple: "#8fcbb8", pipeline: "#b0703e", other: "#9a9aa8" };
-const PORT_COLOR = "#4f9ad6", AIR_COLOR = "#e6cf86";
+// Mode palette: warm green/gold for Cycle Superhighways, Metro blue-silver for rail, harbour blue for ferry.
+const MODE_COLOR = {
+  truck: "#7ec868",
+  rail: "#4f9ad6",
+  water: "#2fa4b8",
+  air: "#c9a0e0",
+  multiple: "#e0b54c",
+  pipeline: "#b0703e",
+  other: "#9a9aa8",
+};
+const PORT_COLOR = "#2fa4b8", AIR_COLOR = "#e6cf86";
 const MDKK = 1e6; // trade.json values are million DKK (kr.)
 
 export async function mount(ctx) {
   const { app, el, link, data } = ctx;
   const [trade, infra] = await Promise.all([app.loadData("trade"), app.loadData("infrastructure")]);
   if (!trade && !infra) {
-    el.innerHTML = `<p class="adv-empty pad">trade.json and infrastructure.json are not built, so the Master of Trade has nothing to report.</p>`;
+    el.innerHTML = `<p class="adv-empty pad">Mobility data (trade.json and infrastructure.json) is not available.</p>`;
     return {};
   }
   const grid = app.w.grid;
   const metros = data.levels.metros;
   const api = { hotRoute: null };
   let zoneOfCity = null;
+  let routes = [], zoneById = new Map(), routeCells = new Map(), overlayOff = null;
 
   // --- headline -------------------------------------------------------------------------------------------------
-  const nm = trade?.national_musd || {};
-  const topPort = infra?.ports?.[0], topAir = infra?.airports?.[0];
+  const nRoutes = (trade?.routes || []).length;
+  const topAir = infra?.airports?.[0];
   el.insertAdjacentHTML("beforeend", tiles([
-    { label: "KU Campus Flows", value: `${routes.length || 8} corridors`, sub: "Cycle Superhighways + Metro M1–M4" },
-    { label: "Busiest Rail Hub", value: topAir ? `${count3(Math.round(topAir.enplanements / 365))}/d` : "–", sub: topAir ? topAir.id + " · City Campus" : "" },
-    { label: "Harbour Bus Piers", value: `${(infra?.ports || []).length}`, sub: "Electric ferries 991/992" },
-  ]) + (trade ? `<p class="adv-callout">Inter-campus mobility corridors connect KU's 4 main campuses (City 1479, North, Frederiksberg, South) plus CBS &amp; ITU along Copenhagen's Cycle Superhighways, Den Grønne Sti and 24/7 Metro M1–M4.</p>` : ""));
+    { label: "KU Campus Flows", value: `${nRoutes || 8} corridors`, sub: "Cycle Superhighways + Metro M1–M4", color: "#7ec868" },
+    { label: "Busiest Gateway", value: topAir ? `${count3(Math.round(topAir.enplanements / 365))}/d` : "–", sub: topAir ? `${topAir.id} · Nørreport St.` : "", color: AIR_COLOR },
+    { label: "Harbour Bus Piers", value: `${(infra?.ports || []).length}`, sub: "Electric ferries 991/992", color: PORT_COLOR },
+  ]) + `<p class="adv-callout">Inter-campus mobility corridors connect KU's 4 main campuses (City · 1479, North, Frederiksberg, South) plus CBS &amp; ITU along Copenhagen's Cycle Superhighways, Den Grønne Sti and 24/7 Metro M1–M4.</p>`);
 
-  // --- trade routes ---------------------------------------------------------------------------------------------
-  let routes = [], zoneById = new Map(), routeCells = new Map(), overlayOff = null;
+  // --- quick mobility lens bar ----------------------------------------------------------------------------------
+  const mapRow = mk("div", "adv-sec adv-mapsec");
+  el.appendChild(mapRow);
+  const hasL = (id) => app.lensById?.has(id);
+  mapPicker(ctx, mapRow, {
+    value: "terrain",
+    options: [
+      { value: "terrain", label: "Corridors & Terrain", lens: () => null },
+      ...(hasL("bike_to_ku") ? [{ value: "bike_to_ku", label: "Bike to KU", lens: () => "bike_to_ku" }] : []),
+      ...(hasL("metro_walk") ? [{ value: "metro_walk", label: "Walk to Metro", lens: () => "metro_walk" }] : []),
+      ...(hasL("ku_campus") ? [{ value: "ku_campus", label: "KU Campuses", lens: () => "ku_campus" }] : []),
+    ],
+  });
+
+  // --- inter-campus corridors -----------------------------------------------------------------------------------
   const st = { mode: null, zone: null, route: null };
   let routeBars = null, zTable = null;
   const rDetail = mk("div", "adv-detail");
@@ -52,12 +75,18 @@ export async function mount(ctx) {
     for (const list of routeCells.values()) list.sort((a, b) => b.value_musd - a.value_musd);
     const vMax = Math.max(1, ...routes.map((r) => r.value_musd));
 
-    const rBody = section(el, { title: "Trade routes", kicker: trade.vintage || "", note: `${esc(trade.rule || "")}` });
-    // Mode mix of the routes, value-weighted.
+    const rBody = section(el, {
+      title: "Inter-Campus Bike & Metro Corridors",
+      kicker: trade.vintage || "KU & Copenhagen Mobility 2025",
+      note: "Hover or click any corridor to highlight its path between KU campuses and inspect daily rider volume & mode split.",
+    });
     const modeTot = {};
     for (const r of routes) for (const [m, s] of Object.entries(r.modes || {})) modeTot[m] = (modeTot[m] || 0) + (s || 0) * r.value_musd;
-    const modeParts = (trade.modes || []).map((m) => ({ key: m.id, label: m.name, value: modeTot[m.id] || 0, color: MODE_COLOR[m.id] || "#999", text: money((modeTot[m.id] || 0) * MDKK) })).filter((p) => p.value > 0);
-    rBody.insertAdjacentHTML("beforeend", `<h4 class="adv-h4">How the ${routes.length} routes' freight moves (by value)</h4>`);
+    const modeParts = (trade.modes || []).map((m) => ({
+      key: m.id, label: m.name, value: modeTot[m.id] || 0, color: MODE_COLOR[m.id] || "#999",
+      text: money((modeTot[m.id] || 0) * MDKK),
+    })).filter((p) => p.value > 0);
+    rBody.insertAdjacentHTML("beforeend", `<h4 class="adv-h4">How KU's ${routes.length} inter-campus corridors move</h4>`);
     const modeBar = shareBar(rBody, {
       parts: modeParts,
       onHover: (p) => { api.modeHot = p ? p.key : null; redraw(); },
@@ -72,7 +101,7 @@ export async function mount(ctx) {
     const rHost = mk("div");
     rBody.appendChild(rHost);
     rBody.appendChild(rDetail);
-    rBody.insertAdjacentHTML("beforeend", `<p class="adv-note">${esc(trade.path_note || "")} Line width follows value; colour, the main mode (pipeline dashed).</p>${swatchLegend((trade.modes || []).filter((m) => modeTot[m.id] > 0).map((m) => ({ label: m.name, color: MODE_COLOR[m.id] })))}`);
+    rBody.insertAdjacentHTML("beforeend", `<p class="adv-note">${esc(trade.path_note || "")} Line width follows daily rider &amp; research flow; colour shows dominant mode.</p>${swatchLegend((trade.modes || []).filter((m) => modeTot[m.id] > 0).map((m) => ({ label: m.name, color: MODE_COLOR[m.id] })))}`);
 
     const routeHighlight = (r) => {
       const za = zoneById.get(r.a), zb = zoneById.get(r.b);
@@ -89,10 +118,13 @@ export async function mount(ctx) {
       const vis = visibleRoutes();
       rHost.innerHTML = "";
       routeBars = barList(rHost, {
-        rank: !st.mode && !st.zone, ariaLabel: "Largest freight routes", max: vMax,
+        rank: !st.mode && !st.zone, ariaLabel: "Busiest inter-campus corridors", max: vMax,
         rows: vis.map((r) => ({
-          key: r.key, label: r.label, value: r.value_musd, text: money(r.value_musd * MDKK), color: MODE_COLOR[r.top_mode],
-          sub: `${modeName.get(r.top_mode) || r.top_mode} · ${comm[r.top_commodity] || "–"}`, full: `#${r.rank} ${zoneById.get(r.a)?.name || r.a} ⇄ ${zoneById.get(r.b)?.name || r.b}`,
+          key: r.key, label: r.label, value: r.value_musd,
+          text: `${count3(Math.round((r.tons_k || 0) * 1000))}/d`,
+          color: MODE_COLOR[r.top_mode],
+          sub: `${modeName.get(r.top_mode) || r.top_mode} · ${r.dist_km?.toFixed ? r.dist_km.toFixed(1) : r.dist_km} km`,
+          full: `#${r.rank} ${zoneById.get(r.a)?.name || r.a} ⇄ ${zoneById.get(r.b)?.name || r.b}${r.detail ? ` — ${r.detail}` : ""}`,
         })),
         selected: st.route?.key,
         onHover: (row) => {
@@ -103,8 +135,8 @@ export async function mount(ctx) {
         onClick: (row) => selectRoute(routes.find((x) => x.key === row.key)),
       });
       fRow.innerHTML = (st.mode ? `<span class="adv-fchip">Mode: <b>${esc(modeName.get(st.mode) || st.mode)}</b><button type="button" data-clear-mode aria-label="Clear the mode filter">✕</button></span>` : "")
-        + (st.zone ? `<span class="adv-fchip">Zone: <b>${esc(zName(st.zone))}</b> · ${vis.length} routes<button type="button" data-clear-zone aria-label="Clear the zone filter">✕</button></span>` : "");
-      if (!vis.length) rHost.innerHTML = `<p class="adv-empty">None of the ${routes.length} largest routes${st.zone ? " touches this zone" : ""}${st.mode ? " goes mainly by this mode" : ""}.</p>`;
+        + (st.zone ? `<span class="adv-fchip">Zone: <b>${esc(zName(st.zone))}</b> · ${vis.length} corridors<button type="button" data-clear-zone aria-label="Clear the zone filter">✕</button></span>` : "");
+      if (!vis.length) rHost.innerHTML = `<p class="adv-empty">None of the ${routes.length} corridors${st.zone ? " touches this campus zone" : ""}${st.mode ? " uses this primary mode" : ""}.</p>`;
       modeBar.setSelected(st.mode);
       redraw();
     };
@@ -131,21 +163,22 @@ export async function mount(ctx) {
       if (!r.pts.length) return;
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
       for (const [x, y] of r.pts) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
-      const R = grid.R * 3;
-      frameBox(app, { x0: x0 - R, y0: y0 - R, x1: x1 + R, y1: y1 + R }, { pad: 40 });
+      const R = grid.R * 4;
+      frameBox(app, { x0: x0 - R, y0: y0 - R, x1: x1 + R, y1: y1 + R }, { pad: 45 });
     }
     function drawRouteDetail() {
       const r = st.route;
       if (!r) { rDetail.innerHTML = ""; return; }
       const parts = Object.entries(r.modes || {}).filter(([, s]) => s > 0).sort((a, b) => b[1] - a[1]);
+      const bikeMin = r.dist_km ? Math.max(2, Math.round((r.dist_km / 16) * 60)) : null;
       rDetail.innerHTML = `<div class="adv-card-detail">
         <h4 class="adv-h4">#${r.rank} ${esc(zoneById.get(r.a)?.name || r.a)} ⇄ ${esc(zoneById.get(r.b)?.name || r.b)}</h4>
         ${tiles([
-          { label: "Value", value: money(r.value_musd * MDKK), sub: "both directions" },
-          { label: "Weight", value: `${count3(r.tons_k * 1000)} t`, sub: "metric tonnes" },
-          { label: "Distance", value: `${int(r.dist_km)} km`, sub: `${count3(r.tmiles_m * 1e6)} tonne-km` },
+          { label: "Daily trips", value: `${count3(Math.round((r.tons_k || 0) * 1000))}/d`, sub: "students & staff" },
+          { label: "Distance", value: `${r.dist_km?.toFixed ? r.dist_km.toFixed(1) : int(r.dist_km)} km`, sub: bikeMin ? `~${bikeMin} min by bike` : "corridor" },
+          { label: "Shared activity", value: money(r.value_musd * MDKK), sub: "linked campus flow" },
         ])}
-        <p class="adv-note"><b>By mode:</b> ${parts.map(([m, s]) => `${esc(modeName.get(m) || m)} ${pct(s)}`).join(" · ")}. <b>Main cargo:</b> ${esc(comm[r.top_commodity] || "–")}.</p>
+        <p class="adv-note"><b>Modal split:</b> ${parts.map(([m, s]) => `${esc(modeName.get(m) || m)} ${pct(s)}`).join(" · ")}.${r.detail ? ` <b>Purpose:</b> ${esc(r.detail)}.` : ` <b>Flow:</b> ${esc(comm[r.top_commodity] || "Campus trips")}.`}</p>
         <button type="button" class="adv-mini" data-unpin>Close</button></div>`;
       rDetail.querySelector("[data-unpin]").addEventListener("click", () => selectRoute(st.route));
     }
@@ -153,7 +186,7 @@ export async function mount(ctx) {
     // Zones table.
     const zBody = section(el, {
       title: "KU Campus & Partner Zones",
-      note: "KU's 4 main campuses plus CBS & ITU as origin/destination mobility zones. Click a campus to highlight its bike & Metro links.",
+      note: "KU's 4 main campuses plus CBS & ITU as origin/destination mobility zones. Click a campus to filter its bike & Metro corridors.",
     });
     const zoneHighlight = (z) => {
       const cells = new Set();
@@ -163,13 +196,13 @@ export async function mount(ctx) {
     };
     const zones = (trade.zones || []).map((z) => ({ ...z, key: z.id }));
     zTable = createTable(zBody, {
-      caption: "Regional commuting & freight zones", rank: true, maxHeight: 260, search: "Search regions",
+      caption: "KU Campus & partner mobility zones", rank: true, maxHeight: 260, search: "Search City, North, Frederiksberg, South, CBS…",
       searchText: (z) => `${z.name} ${(z.states || []).join(" ")}`,
       columns: [
-        { key: "name", label: "Region", align: "l", width: "minmax(0,1.9fr)", value: (z) => z.short || z.name, html: (z) => `${esc(z.short || z.name)} <span class="sub">${esc((z.states || []).join("–"))}</span>`, tip: (z) => z.name },
-        { key: "within", label: "Within", value: (z) => z.totals_musd?.within, text: (z) => money((z.totals_musd?.within ?? NaN) * MDKK), title: "Academic & campus activity within the zone" },
-        { key: "other", label: "Inter-campus", short: "Inter-campus", value: (z) => z.totals_musd?.other_zones, text: (z) => money((z.totals_musd?.other_zones ?? NaN) * MDKK), bar: { max: Math.max(...zones.map((z) => z.totals_musd?.other_zones || 0), 1), color: "rgba(47,164,184,.3)" } },
-        { key: "foreign", label: "External grants", short: "External", value: (z) => (z.totals_musd ? (z.totals_musd.import || 0) + (z.totals_musd.export || 0) : null), text: (z) => (z.totals_musd ? money(((z.totals_musd.import || 0) + (z.totals_musd.export || 0)) * MDKK) : "–"), hideBelow: 380 },
+        { key: "name", label: "Campus Zone", align: "l", width: "minmax(0,1.9fr)", value: (z) => z.short || z.name, html: (z) => `${esc(z.short || z.name)} <span class="sub">${esc((z.states || []).join("–"))}</span>`, tip: (z) => z.name },
+        { key: "within", label: "On-campus", value: (z) => z.totals_musd?.within, text: (z) => money((z.totals_musd?.within ?? NaN) * MDKK), title: "Academic & campus activity within the zone" },
+        { key: "other", label: "Inter-campus", short: "Inter-campus", value: (z) => z.totals_musd?.other_zones, text: (z) => money((z.totals_musd?.other_zones ?? NaN) * MDKK), bar: { max: Math.max(...zones.map((z) => z.totals_musd?.other_zones || 0), 1), color: "rgba(47,164,184,.35)" } },
+        { key: "foreign", label: "External", short: "External", value: (z) => (z.totals_musd ? (z.totals_musd.import || 0) + (z.totals_musd.export || 0) : null), text: (z) => (z.totals_musd ? money(((z.totals_musd.import || 0) + (z.totals_musd.export || 0)) * MDKK) : "–"), hideBelow: 380 },
       ],
       rows: zones, sort: { key: "other", dir: "desc" },
       onHover: (z) => link.hover(z ? zoneHighlight(z) : null),
@@ -181,17 +214,17 @@ export async function mount(ctx) {
       const z = st.zone ? zoneById.get(st.zone) : null;
       if (!z) { zDetail.innerHTML = ""; return; }
       zDetail.innerHTML = `<div class="adv-card-detail"><h4 class="adv-h4">${esc(z.name)}</h4>
-        <p class="adv-note">Campus hub: ${(z.cities || []).slice(0, 6).map((id) => esc(metros.byKey.get(id)?.name || id)).join(", ") || "none"}</p>
+        <p class="adv-note">Precincts: ${(z.cities || []).slice(0, 6).map((id) => esc(metros.byKey.get(id)?.name || id)).join(", ") || "none"}</p>
         <h4 class="adv-h4">Connected campuses</h4><div class="adv-zp"></div></div>`;
       barList(zDetail.querySelector(".adv-zp"), {
-        compact: true, ariaLabel: "Top partner zones",
-        rows: (z.partners || []).map(([id, v, m]) => ({ key: id, label: zoneById.get(id)?.name || `Zone ${id} (off the map)`, value: v, text: money(v * MDKK), sub: modeName.get(m) || m, color: MODE_COLOR[m] })),
+        compact: true, ariaLabel: "Connected campus zones",
+        rows: (z.partners || []).map(([id, v, m]) => ({ key: id, label: zoneById.get(id)?.name || `Zone ${id}`, value: v, text: money(v * MDKK), sub: modeName.get(m) || m, color: MODE_COLOR[m] })),
         onHover: (row) => { const pz = row ? zoneById.get(row.key) : null; link.hover(pz ? zoneHighlight(pz) : null); },
         onClick: (row) => { if (zoneById.has(row.key)) setZone(row.key); },
       });
     }
 
-    // The routes overlay: all visible routes (unless the map-art layer already draws them), the hovered one on top.
+    // The routes overlay: draws visible corridors on the map when Metro & Bikes is open.
     const tradeLayerOn = () => {
       try { return (app.staticLayers?.() || []).some((l) => /trade/i.test(l.id) && (typeof l.visible !== "function" || l.visible())); } catch { return false; }
     };
@@ -207,20 +240,20 @@ export async function mount(ctx) {
         if (!tradeLayerOn()) {
           for (const r of vis) {
             if (r === hot) continue;
-            const wpx = 1.2 + 4.5 * Math.sqrt(r.value_musd / vMax);
+            const wpx = 1.6 + 4.5 * Math.sqrt(r.value_musd / vMax);
             const faded = api.modeHot && r.top_mode !== api.modeHot;
             ctx2.setLineDash(r.top_mode === "pipeline" ? [6 / s, 4 / s] : []);
-            ctx2.strokeStyle = "rgba(10,8,4,.55)";
-            ctx2.lineWidth = (wpx + 2) / s;
+            ctx2.strokeStyle = "rgba(10,8,4,.6)";
+            ctx2.lineWidth = (wpx + 2.2) / s;
             if (!faded) ctx2.stroke(r.path2d);
-            ctx2.strokeStyle = withAlpha(MODE_COLOR[r.top_mode] || "#999", faded ? 0.18 : 0.85);
+            ctx2.strokeStyle = withAlpha(MODE_COLOR[r.top_mode] || "#999", faded ? 0.18 : 0.88);
             ctx2.lineWidth = wpx / s;
             ctx2.stroke(r.path2d);
           }
         }
         if (hot) {
           ctx2.setLineDash([]);
-          const wpx = 2.5 + 5 * Math.sqrt(hot.value_musd / vMax);
+          const wpx = 2.8 + 5 * Math.sqrt(hot.value_musd / vMax);
           ctx2.strokeStyle = "rgba(10,8,4,.9)";
           ctx2.lineWidth = (wpx + 4) / s;
           ctx2.stroke(hot.path2d);
@@ -255,30 +288,17 @@ export async function mount(ctx) {
   }
   function redraw() { app.requestDraw(); }
 
-  // --- ports and airports -----------------------------------------------------------------------------------------
+  // --- Metro/S-tog gateways & Electric Harbour Bus piers --------------------------------------------------------
   let portBars = null, airBars = null, portBubbles = null, airBubbles = null;
   if (infra) {
     const v = infra.vintage || {};
-    const pBody = section(el, { title: "Ports", kicker: v.ports || "", note: `${esc(infra.rules?.ports || "")} Bars split each port's tonnage into domestic, imports and exports.` });
-    const ports = (infra.ports || []).map((p) => ({ ...p, key: `p${p.id}` }));
-    const PK = [{ key: "domestic", label: "Domestic", color: "#8fcbb8" }, { key: "imports", label: "Imports", color: "#4f9ad6" }, { key: "exports", label: "Exports", color: "#d9a457" }];
-    const portHover = (p) => {
-      link.hover(p ? { cells: new Set(p.cell != null ? [p.cell] : []), label: p.name } : null);
-      portBubbles?.setHot(p ? p.key : null);
-    };
-    portBars = stackedBars(pBody, {
-      rows: ports.slice(0, 15).map((p) => ({ key: p.key, label: p.name, sub: p.state, parts: { domestic: p.domestic, imports: p.imports, exports: p.exports }, total: p.tons, text: `${count3(p.tons)} t` })),
-      keys: PK, fmt: (x) => `${count3(x)} t`, ariaLabel: "Busiest ports by tonnage",
-      onHover: (x) => portHover(x ? ports.find((p) => p.key === x.row.key) : null),
-      onClick: (x) => flyTo(ports.find((p) => p.key === x.row.key)),
+    const aBody = section(el, {
+      title: "Metro & S-tog Campus Gateways",
+      kicker: v.airports || "Metroselskabet & DSB 2025",
+      note: "Primary rail & 24/7 driverless Metro (M1–M4) interchange stations serving KU's campuses. Click any station to fly there.",
     });
-    pBody.insertAdjacentHTML("beforeend", swatchLegend(PK) + `<p class="adv-note">Movia Electric Harbour Bus (991/992) linking Black Diamond Library, Nyhavn, Refshaleøen, Nordhavn &amp; Islands Brygge.</p>`);
-
-    const aBody = section(el, { title: "Metro & S-tog Campus Gateways", kicker: v.airports || "", note: esc(infra.rules?.airports || "") });
     const airports = (infra.airports || []).map((a) => ({ ...a, key: `a${a.id}` }));
-    let aMode = "pax";
     const aHost = mk("div");
-    segmented(aBody, { label: "Rank by", value: aMode, options: [{ value: "pax", label: "Passengers" }, { value: "cargo", label: "Cargo" }], onChange: (x) => { aMode = x; drawAir(); } });
     aBody.appendChild(aHost);
     const airHover = (a) => {
       link.hover(a ? { cells: new Set(a.cell != null ? [a.cell] : []), label: `${a.id} · ${a.name}` } : null);
@@ -286,45 +306,71 @@ export async function mount(ctx) {
     };
     function drawAir() {
       aHost.innerHTML = "";
-      const k = aMode === "pax" ? "enplanements" : "cargo_lbs";
-      const list = airports.filter((a) => fin(a[k]) && a[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 15);
+      const list = airports.filter((a) => fin(a.enplanements) && a.enplanements > 0).sort((a, b) => b.enplanements - a.enplanements).slice(0, 15);
       airBars = barList(aHost, {
-        rank: true, ariaLabel: aMode === "pax" ? "Busiest airports by passengers" : "Busiest cargo airports",
+        rank: true, ariaLabel: "Busiest Metro & S-tog campus gateways",
         rows: list.map((a) => {
-          const ch = aMode === "pax" && fin(a.enplanements_prev) && a.enplanements_prev > 0 ? a.enplanements / a.enplanements_prev - 1 : null;
+          const ch = fin(a.enplanements_prev) && a.enplanements_prev > 0 ? a.enplanements / a.enplanements_prev - 1 : null;
+          const daily = Math.round(a.enplanements / 365);
           return {
-            key: a.key, label: `${a.id} ${a.city || a.name}`, full: a.name, value: a[k],
-            text: aMode === "pax" ? count3(a[k]) : `${count3(Math.round(a[k] * 0.000453592))} t`,
-            sub: aMode === "pax" ? (fin(ch) ? `${signedPct(ch)} on ${a.year - 1}` : "") : `${a.state}`,
+            key: a.key, label: `${a.id} · ${a.city || a.name}`, full: a.name, value: a.enplanements,
+            text: `${count3(daily)}/d`,
+            sub: `${count3(a.enplanements)}/yr${fin(ch) ? ` · ${signedPct(ch)}` : ""}`,
             tone: fin(ch) ? (ch >= 0 ? "good" : "bad") : undefined, color: AIR_COLOR,
           };
         }),
         onHover: (r) => airHover(r ? airports.find((a) => a.key === r.key) : null),
         onClick: (r) => flyTo(airports.find((a) => a.key === r.key)),
       });
-      aHost.insertAdjacentHTML("beforeend", `<p class="adv-note">Estimated annual commuters through Copenhagen's primary Metro &amp; S-tog campus gateways (Nørreport ~250K/day).</p>`);
+      aHost.insertAdjacentHTML("beforeend", `<p class="adv-note">Nørreport Station (~250K daily passengers) is Denmark's busiest transit hub, steps from City Campus, Botanical Garden &amp; Torvehallerne.</p>`);
     }
     drawAir();
 
-    // On the map: circles for ports (tons) and airports (passengers).
+    const pBody = section(el, {
+      title: "Electric Harbour Bus Piers (991 / 992)",
+      kicker: v.ports || "Movia Havnebus",
+      note: "Zero-emission electric ferries crossing Inderhavnen between Black Diamond (Royal Library), Nyhavn, Islands Brygge, Refshaleøen & Nordhavn.",
+    });
+    const ports = (infra.ports || []).map((p) => ({ ...p, key: `p${p.id}` }));
+    const portHover = (p) => {
+      link.hover(p ? { cells: new Set(p.cell != null ? [p.cell] : []), label: p.name } : null);
+      portBubbles?.setHot(p ? p.key : null);
+    };
+    portBars = barList(pBody, {
+      rank: true, ariaLabel: "Harbour Bus piers by annual boardings",
+      rows: ports.slice(0, 15).map((p) => ({
+        key: p.key, label: p.name.replace(/\s*\(.*\)\s*$/, ""), full: p.name,
+        sub: `${p.state || "CPH"} · Line 991/992`,
+        value: p.tons || 0, text: `${count3(p.tons || 0)}/yr`, color: PORT_COLOR,
+      })),
+      onHover: (r) => portHover(r ? ports.find((p) => p.key === r.key) : null),
+      onClick: (r) => flyTo(ports.find((p) => p.key === r.key)),
+    });
+
+    // On the map: circles for Harbour Bus piers and Metro/S-tog gateways.
     const mBody = section(el, { title: "On the map" });
     let show = "both";
     segmented(mBody, {
       label: "Show", value: show,
-      options: [{ value: "both", label: "Ports & airports" }, { value: "ports", label: "Ports" }, { value: "air", label: "Airports" }, { value: "none", label: "Routes only" }],
+      options: [
+        { value: "both", label: "Gateways & piers" },
+        { value: "air", label: "Metro & S-tog" },
+        { value: "ports", label: "Harbour Bus" },
+        { value: "none", label: "Corridors only" },
+      ],
       onChange: (x) => { show = x; drawSites(); },
     });
     const sizeBox = mk("div");
     mBody.appendChild(sizeBox);
     portBubbles = ctx.bubbles("ports", {
-      rMax: 20, alpha: 0.5,
-      tip: (b) => `<b>${esc(b.it.name)}</b><br>Seaport · <b>${count3(b.it.tons)} t</b> (${b.it.year}) · rank ${b.it.rank}<br><span class="sub">domestic ${count3(b.it.domestic)} · unloaded ${count3(b.it.imports)} · loaded ${count3(b.it.exports)}</span>`,
+      rMax: 16, alpha: 0.55,
+      tip: (b) => `<b>${esc(b.it.name)}</b><br>Electric Harbour Bus Pier · <b>${count3(b.it.tons)} riders/yr</b> (${b.it.year})`,
       onHover: (b) => portBars?.setHot(b ? b.key : null),
       onClick: (b) => { portBars?.setHot(b.key); flyTo(b.it); },
     });
     airBubbles = ctx.bubbles("airports", {
-      rMax: 16, alpha: 0.5,
-      tip: (b) => `<b>${esc(b.it.id)} · ${esc(b.it.name)}</b><br>${esc(infra.hubs?.[b.it.hub] || "Airport")} · <b>${count3(b.it.enplanements)}</b> passengers${fin(b.it.cargo_lbs) && b.it.cargo_lbs > 0 ? `<br><span class="sub">air cargo ${count3(Math.round(b.it.cargo_lbs * 0.000453592))} t</span>` : ""}`,
+      rMax: 18, alpha: 0.55,
+      tip: (b) => `<b>${esc(b.it.id)} · ${esc(b.it.name)}</b><br>Metro / S-tog Gateway · <b>${count3(Math.round(b.it.enplanements / 365))}/day</b> (${count3(b.it.enplanements)}/yr)`,
       onHover: (b) => airBars?.setHot(b ? b.key : null),
       onClick: (b) => { airBars?.setHot(b.key); flyTo(b.it); },
     });
@@ -332,20 +378,20 @@ export async function mount(ctx) {
       const pMax = Math.max(1, ...ports.map((p) => p.tons || 0)), aMax = Math.max(1, ...airports.map((a) => a.enplanements || 0));
       portBubbles.set(show === "both" || show === "ports" ? ports.filter((p) => fin(p.tons)).map((p) => ({ key: p.key, x: p.x, y: p.y, value: p.tons, color: PORT_COLOR, it: p })) : [], { vMax: pMax });
       airBubbles.set(show === "both" || show === "air" ? airports.filter((a) => fin(a.enplanements)).map((a) => ({ key: a.key, x: a.x, y: a.y, value: a.enplanements, color: AIR_COLOR, it: a })) : [], { vMax: aMax });
-      sizeBox.innerHTML = (show === "both" || show === "ports" ? sizeLegend([5e5, 5e6].filter((x) => x <= pMax * 1.2), (x) => 20 * Math.sqrt(x / pMax), (x) => `${count3(x)} t`, "Ports (blue): cargo tonnes") : "")
-        + (show === "both" || show === "air" ? sizeLegend([5e5, 25e6].filter((x) => x <= aMax * 1.2), (x) => 16 * Math.sqrt(x / aMax), (x) => count3(x), "Airports (gold): passengers") : "");
+      sizeBox.innerHTML = (show === "both" || show === "air" ? sizeLegend([1.825e7, 9.125e7].filter((x) => x <= aMax * 1.2), (x) => 18 * Math.sqrt(x / aMax), (x) => `${count3(Math.round(x / 365))}/d`, "Metro & S-tog gateways (gold): daily passengers") : "")
+        + (show === "both" || show === "ports" ? sizeLegend([8e4, 2.4e5].filter((x) => x <= pMax * 1.2), (x) => 16 * Math.sqrt(x / pMax), (x) => `${count3(x)}/yr`, "Harbour Bus piers (teal): annual boardings") : "");
     }
     drawSites();
 
-    // Roads and rail: the counts and rules (the map-art layers draw them; switches live in the Map menu).
-    const nBody = section(el, { title: "Roads and rails", open: false });
+    // Cycle Superhighways and Metro/S-tog network summary.
+    const nBody = section(el, { title: "Cycle Superhighway & Metro Network", open: true });
     const nRoad = [0, 0], nRail = [0, 0];
     for (const r of infra.roads || []) nRoad[r[2]] = (nRoad[r[2]] || 0) + 1;
     for (const r of infra.rail || []) nRail[r[2]] = (nRail[r[2]] || 0) + 1;
     const toggles = (() => { try { return app.ui.mapToggles?.() || []; } catch { return []; } })();
     nBody.innerHTML = `<p class="adv-note">${(infra.road_classes || []).map((c, i) => `<b>${esc(c.name)}</b>: ${int(nRoad[i] || 0)} hex links`).join(" · ")}<br>${(infra.rail_tiers || []).map((c, i) => `<b>${esc(c.name)}</b>: ${int(nRail[i] || 0)} hex links`).join(" · ")}</p>
       <p class="adv-note">${esc(infra.rules?.roads || "")}</p><p class="adv-note">${esc(infra.rules?.rail || "")}</p>
-      ${toggles.length ? `<p class="adv-note">Switch the road, rail and site art on or off from the <b>Map</b> menu beside Resources.</p>` : ""}`;
+      ${toggles.length ? `<p class="adv-note">Toggle <b>Cycle Superhighways</b>, <b>Metro &amp; S-tog</b>, <b>Stations &amp; Piers</b>, and <b>Campus corridors</b> from the <b>Map</b> button on the bottom bar.</p>` : ""}`;
   }
   function flyTo(p) {
     if (!p) return;
@@ -366,7 +412,6 @@ export async function mount(ctx) {
       if (h.item?.kind === "port") portBars?.setHot(`p${h.item.data?.id}`);
       if (h.item?.kind === "airport") airBars?.setHot(`a${h.item.data?.id}`);
       routeBars?.setHot(r ? r.key : null);
-      // Only light the route up from the map when no circle is under the pointer (those have their own hover).
       api.setHotRoute?.(r);
       const z = h.cell >= 0 ? zoneOfCell(h.cell) : null;
       zTable?.setHot(z, false);
